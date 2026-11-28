@@ -5,13 +5,14 @@
  *
  * - Pages, all inside the existing Super Speedy menu (admin.php?page=superspeedy&tab=...):
  *   Your plugins (the licence screen, with licence chips), For this site (recommendations worked
- *   out here), one sales page per plugin, the pack, Request a free trial, and Deals.
+ *   out here), one sales page per plugin, the pack, Request a free trial, Ask for a change
+ *   (settings 1.16.5) and Deals.
  * - Content comes from a static catalogue feed fetched by WP-Cron twice a day, exactly like the
  *   dashboard widget's feed: a bare GET with a generic user-agent, nothing about the site sent,
  *   faults kept and shown, the last good copy kept. No page in wp-admin ever fetches it.
  * - Recommendations are computed from this site's own facts (WooCommerce, product count, active
  *   plugins, cache plugin, page builder). They never leave the site.
- * - The trial request form is the only thing here that sends anything. It says exactly what it
+ * - The trial request and Ask for a change forms are the only things here that send anything. It says exactly what it
  *   sends and sends it only when the administrator presses Submit.
  * - The deals bubble counts the dashboard feed's offer and launch items this user has not seen,
  *   in the brand purple, beside WordPress's own red update bubble. Opening Deals clears it.
@@ -35,6 +36,11 @@ if ( ! class_exists( 'SSP_Onboarding', false ) ) {
 		const TRIAL_URL    = 'https://www.superspeedyplugins.com/wp-json/ssp-trials/v1/request';
 		const TRIAL_UA     = 'SuperSpeedyTrialRequest/1';
 		const TRIAL_DAYS   = 14;
+		const CHANGE_URL   = 'https://www.superspeedyplugins.com/wp-json/ssp-early-access/v1/change-request';
+		const CHANGE_UA    = 'SuperSpeedyChangeRequest/1';
+		const KEY_HEADER   = 'X-SSP-License-Key';
+		const CHANGE_MIN   = 20;
+		const CHANGE_MAX   = 5000;
 		const SEEN_META    = 'ssp_deals_seen';
 		const KEY_FILE     = 'ssp-license-key.php';
 		const TRIAL_OPTION = 'ssp_trial_from_zip';
@@ -43,7 +49,7 @@ if ( ! class_exists( 'SSP_Onboarding', false ) ) {
 		const BUBBLE       = '#8035be';
 		const MEDIA_HOSTS  = array( 'www.superspeedyplugins.com', 'videos.superspeedyplugins.com' );
 		const LINK_HOSTS   = array( 'www.superspeedyplugins.com', 'superspeedy.org' );
-		const TABS         = array( 'site', 'catalogue', 'pack', 'trial', 'deals' );
+		const TABS         = array( 'site', 'catalogue', 'pack', 'trial', 'change', 'deals' );
 
 		/** Folder slugs of cache plugins, for the site facts. */
 		const CACHE_PLUGINS = array(
@@ -94,6 +100,7 @@ if ( ! class_exists( 'SSP_Onboarding', false ) ) {
 				add_action( 'admin_head', array( __CLASS__, 'bubble_style' ) );
 				add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue' ) );
 				add_action( 'admin_post_ssp_trial_request', array( __CLASS__, 'handle_trial_request' ) );
+				add_action( 'admin_post_ssp_change_request', array( __CLASS__, 'handle_change_request' ) );
 				add_filter( 'admin_referrer_policy', array( __CLASS__, 'referrer_policy' ) );
 			}
 		}
@@ -851,6 +858,156 @@ if ( ! class_exists( 'SSP_Onboarding', false ) ) {
 			exit;
 		}
 
+		// ------------------------------------------------------------------ ask for a change (only on Submit)
+
+		/** This site's licence key, or ''. */
+		public static function licence_key() {
+			return class_exists( 'SuperSpeedySettingsCore', false ) ? SuperSpeedySettingsCore::stored_license_key() : '';
+		}
+
+		/** The key as the form shows it: its last four characters only. */
+		public static function masked_key( $key ) {
+			return '' === $key ? '' : str_repeat( '•', 4 ) . substr( $key, -4 );
+		}
+
+		/** Version of an installed plugin (folder slug), from its header, or ''. */
+		public static function plugin_version( $slug ) {
+			if ( '' === $slug || 'other' === $slug ) {
+				return '';
+			}
+			if ( ! function_exists( 'get_plugins' ) ) {
+				require_once ABSPATH . 'wp-admin/includes/plugin.php';
+			}
+			foreach ( get_plugins( '/' . $slug ) as $data ) {
+				if ( ! empty( $data['Version'] ) ) {
+					return (string) $data['Version'];
+				}
+			}
+			return '';
+		}
+
+		/** The plugins a change can be asked about: this site's first, then the catalogue, then "Something else". */
+		public static function change_plugins() {
+			$out = array();
+			$cat = self::state()['plugins'];
+			foreach ( self::registered_slugs() as $slug ) {
+				$out[ $slug ] = isset( $cat[ $slug ]['name'] ) ? $cat[ $slug ]['name'] : ucwords( str_replace( '-', ' ', $slug ) );
+			}
+			$mine = count( $out );
+			foreach ( $cat as $slug => $p ) {
+				if ( ! isset( $out[ $slug ] ) ) {
+					$out[ $slug ] = $p['name'];
+				}
+			}
+			$out['other'] = __( 'Something else', 'super-speedy-settings' );
+			return array( 'plugins' => $out, 'mine' => $mine );
+		}
+
+		/**
+		 * What an Ask for a change request sends, built only from the submitted fields. The licence
+		 * key is not in it: it travels in the X-SSP-License-Key header, and only when use_key is set.
+		 */
+		public static function change_payload( array $post ) {
+			$plugins = self::change_plugins()['plugins'];
+			$slug    = sanitize_key( (string) ( $post['plugin'] ?? '' ) );
+			$slug    = isset( $plugins[ $slug ] ) ? $slug : '';
+			$payload = array(
+				'email'          => sanitize_email( (string) ( $post['email'] ?? '' ) ),
+				'name'           => mb_substr( sanitize_text_field( (string) ( $post['name'] ?? '' ) ), 0, 100 ),
+				'site_url'       => home_url( '/' ),
+				'plugin'         => $slug,
+				'plugin_version' => self::plugin_version( $slug ),
+				'request'        => mb_substr( sanitize_textarea_field( (string) ( $post['request'] ?? '' ) ), 0, self::CHANGE_MAX ),
+				'site_facts'     => new stdClass(),
+			);
+			if ( ! empty( $post['include_facts'] ) ) {
+				$payload['site_facts'] = self::shareable_facts();
+			}
+			return $payload;
+		}
+
+		/**
+		 * Send a change request. The one function the form and the ssp/request-change ability use.
+		 *
+		 * @return array{ok:bool, linked:bool, url:string, message:string}
+		 */
+		public static function send_change_request( array $payload, $use_key ) {
+			$result = array( 'ok' => false, 'linked' => false, 'url' => '', 'message' => '' );
+			if ( '' === $payload['plugin'] ) {
+				$result['message'] = __( 'Please choose the plugin the change is for. Nothing was sent.', 'super-speedy-settings' );
+				return $result;
+			}
+			if ( mb_strlen( trim( $payload['request'] ) ) < self::CHANGE_MIN ) {
+				/* translators: %d: minimum characters */
+				$result['message'] = sprintf( __( 'Please tell us what you want in at least %d characters. Nothing was sent.', 'super-speedy-settings' ), self::CHANGE_MIN );
+				return $result;
+			}
+			$key = $use_key ? self::licence_key() : '';
+			if ( '' === $key && ! is_email( $payload['email'] ) ) {
+				$result['message'] = __( 'Please enter an email address we can reply to. Nothing was sent.', 'super-speedy-settings' );
+				return $result;
+			}
+			$headers = array( 'Content-Type' => 'application/json', 'Accept' => 'application/json' );
+			if ( '' !== $key ) {
+				$headers[ self::KEY_HEADER ] = $key;
+			}
+			$response = wp_safe_remote_post( self::CHANGE_URL, array(
+				'timeout'     => 15,
+				'redirection' => 0, // The key is in a header; a redirect would re-send it elsewhere.
+				'user-agent'  => self::CHANGE_UA,
+				'headers'     => $headers,
+				'cookies'     => array(),
+				'body'        => wp_json_encode( $payload ),
+				'data_format' => 'body',
+			) );
+			if ( is_wp_error( $response ) ) {
+				/* translators: %s: the error */
+				$result['message'] = sprintf( __( 'The request could not be sent: %s', 'super-speedy-settings' ), $response->get_error_message() );
+				return $result;
+			}
+			$code = (int) wp_remote_retrieve_response_code( $response );
+			$body = json_decode( wp_remote_retrieve_body( $response ), true );
+			$said = is_array( $body ) && isset( $body['message'] ) && is_string( $body['message'] ) ? mb_substr( sanitize_text_field( $body['message'] ), 0, 300 ) : '';
+			if ( $code < 200 || $code >= 300 ) {
+				/* translators: 1: HTTP status, 2: the server's message */
+				$result['message'] = trim( sprintf( __( 'The request was not accepted (HTTP %1$d). %2$s', 'super-speedy-settings' ), $code, $said ) );
+				return $result;
+			}
+			$url = is_array( $body ) && isset( $body['url'] ) && is_string( $body['url'] ) ? esc_url_raw( $body['url'] ) : '';
+			// Only ever link to our own site.
+			$url = '' !== $url && self::url_on( $url, array( 'www.superspeedyplugins.com', (string) wp_parse_url( self::CHANGE_URL, PHP_URL_HOST ) ) ) ? $url : '';
+			return array(
+				'ok'      => true,
+				'linked'  => ! empty( $body['linked'] ),
+				'url'     => $url,
+				'message' => '' !== $said ? $said : __( 'Request sent. Dave will reply.', 'super-speedy-settings' ),
+			);
+		}
+
+		public static function handle_change_request() {
+			if ( ! current_user_can( 'manage_options' ) ) {
+				wp_die( esc_html__( 'Sorry, you are not allowed to do that.', 'super-speedy-settings' ), 403 );
+			}
+			check_admin_referer( 'ssp_change_request' );
+			$post    = wp_unslash( $_POST );
+			$payload = self::change_payload( $post );
+			$result  = self::send_change_request( $payload, ! empty( $post['use_key'] ) );
+			$result['form'] = array(
+				'email'   => $payload['email'],
+				'name'    => $payload['name'],
+				'plugin'  => $payload['plugin'],
+				'request' => $payload['request'],
+			);
+			set_transient( 'ssp_change_result_' . get_current_user_id(), $result, 10 * MINUTE_IN_SECONDS );
+			wp_safe_redirect( self::tab_url( 'change', array( 'sent' => $result['ok'] ? '1' : '0' ) ) );
+			exit;
+		}
+
+		/** The prompt an admin gives their AI so it writes a precise request from this site. */
+		public static function change_prompt() {
+			return __( "I want to ask Super Speedy Plugins for a change to one of their WordPress plugins on this site. Please look at the site and write the request for me, as plain text. Include:\n\n1. The plugin and its version (WordPress admin > Plugins).\n2. What I want it to do, in one or two sentences.\n3. The current behaviour: what it does now, and why that is a problem for my store.\n4. Steps to see it, or the URLs of the pages where it shows.\n5. My theme, and the other plugins involved (filters, search, cache, page builder, anything that touches the same pages), with their versions.\n6. Which screenshots I should take.\n\nKeep it short and factual, and say where you are guessing. If you are connected to this site's MCP, you can send it yourself with the ability ssp/request-change after showing me the text.\n\nWhat I want: <describe it here in your own words>", 'super-speedy-settings' );
+		}
+
 		// ------------------------------------------------------------------ rendering (no network)
 
 		private static function link( $url, $text, $class = '' ) {
@@ -889,6 +1046,7 @@ if ( ! class_exists( 'SSP_Onboarding', false ) ) {
 				'catalogue' => __( 'Plugins', 'super-speedy-settings' ),
 				'pack'      => __( 'All Access', 'super-speedy-settings' ),
 				'trial'     => __( 'Free trial', 'super-speedy-settings' ),
+				'change'    => __( 'Ask for a change', 'super-speedy-settings' ),
 				'deals'     => __( 'Deals', 'super-speedy-settings' ),
 			);
 			echo '<nav class="ssp-ob-nav" aria-label="' . esc_attr__( 'Super Speedy pages', 'super-speedy-settings' ) . '">';
@@ -919,6 +1077,9 @@ if ( ! class_exists( 'SSP_Onboarding', false ) ) {
 					break;
 				case 'trial':
 					self::render_trial();
+					break;
+				case 'change':
+					self::render_change();
 					break;
 				case 'deals':
 					self::render_deals();
@@ -1362,6 +1523,80 @@ if ( ! class_exists( 'SSP_Onboarding', false ) ) {
 			), array_keys( $state['plugins'] ) );
 			echo '<pre class="ssp-ob-preview" aria-live="polite">' . esc_html( wp_json_encode( $preview, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) ) . '</pre>';
 			echo '<p class="ssp-ob-small">' . esc_html__( 'No licence key, no cookies, no other site data. We use it only to set up and follow up your trial.', 'super-speedy-settings' ) . '</p>';
+			echo '</aside></div></form>';
+		}
+
+		/** Ask for a change. Sends only on Submit, and shows exactly what it sends. */
+		private static function render_change() {
+			$user   = wp_get_current_user();
+			$result = get_transient( 'ssp_change_result_' . get_current_user_id() );
+			if ( isset( $_GET['sent'] ) && is_array( $result ) ) {
+				delete_transient( 'ssp_change_result_' . get_current_user_id() );
+				echo '<div class="notice ' . ( $result['ok'] ? 'notice-success' : 'notice-error' ) . ' ssp-ob-notice ssp-ob-change-result"><p>' . esc_html( $result['message'] );
+				if ( $result['ok'] && '' !== $result['url'] ) {
+					echo ' <a class="ssp-ob-change-link" href="' . esc_url( $result['url'] ) . '" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Open your request in My Account', 'super-speedy-settings' ) . ' &rarr;</a>';
+				}
+				echo '</p></div>';
+			} else {
+				$result = null;
+			}
+			$form   = $result && ! $result['ok'] ? $result['form'] : array();
+			$pick   = isset( $_GET['plugin'] ) ? sanitize_key( wp_unslash( $_GET['plugin'] ) ) : ( $form['plugin'] ?? '' );
+			$choice = self::change_plugins();
+			$key    = self::licence_key();
+
+			echo '<section class="ssp-ob-hero ssp-ob-hero-compact"><div class="ssp-ob-hero-copy">';
+			echo '<span class="ssp-ob-eyebrow"><span class="ssp-ob-live" aria-hidden="true"></span>' . esc_html__( 'Ask for a change', 'super-speedy-settings' ) . '</span>';
+			echo '<h1 class="ssp-ob-h1">' . esc_html__( 'Want a plugin to do something it does not?', 'super-speedy-settings' ) . '</h1>';
+			echo '<p class="ssp-ob-sub">' . esc_html__( 'Tell Dave in your own words, or let your AI write it. Your request gets its own early access page in My Account on superspeedyplugins.com, where he replies and the build appears when there is one to try.', 'super-speedy-settings' ) . '</p>';
+			echo '</div></section>';
+
+			echo '<form class="ssp-ob-trial ssp-ob-change" method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" data-site-url="' . esc_attr( home_url( '/' ) ) . '" data-facts="' . esc_attr( wp_json_encode( self::shareable_facts() ) ) . '" data-key="' . esc_attr( self::masked_key( $key ) ) . '" data-versions="' . esc_attr( wp_json_encode( array_map( array( __CLASS__, 'plugin_version' ), array_combine( array_keys( $choice['plugins'] ), array_keys( $choice['plugins'] ) ) ) ) ) . '">';
+			echo '<input type="hidden" name="action" value="ssp_change_request">';
+			wp_nonce_field( 'ssp_change_request' );
+			echo '<div class="ssp-ob-trial-grid"><div class="ssp-ob-card">';
+			echo '<p><label for="ssp-ob-cr-plugin">' . esc_html__( 'Which plugin?', 'super-speedy-settings' ) . '</label><select id="ssp-ob-cr-plugin" name="plugin" required><option value="">' . esc_html__( 'Choose a plugin', 'super-speedy-settings' ) . '</option>';
+			$opt  = static function ( $slug, $name ) use ( $pick ) {
+				return '<option value="' . esc_attr( $slug ) . '"' . selected( $pick, $slug, false ) . '>' . esc_html( $name ) . '</option>';
+			};
+			$all  = $choice['plugins'];
+			$last = array( 'other' => $all['other'] );
+			unset( $all['other'] );
+			$groups = array(
+				__( 'On this site', 'super-speedy-settings' )       => array_slice( $all, 0, $choice['mine'], true ),
+				__( 'Our other plugins', 'super-speedy-settings' ) => array_slice( $all, $choice['mine'], null, true ),
+			);
+			foreach ( $groups as $label => $items ) {
+				if ( $items ) {
+					echo '<optgroup label="' . esc_attr( $label ) . '">';
+					foreach ( $items as $slug => $name ) {
+						echo $opt( $slug, $name ); // phpcs:ignore
+					}
+					echo '</optgroup>';
+				}
+			}
+			echo $opt( 'other', $last['other'] ); // phpcs:ignore
+			echo '</select></p>';
+			echo '<p><label for="ssp-ob-cr-text">' . esc_html__( 'What do you want it to do?', 'super-speedy-settings' ) . '</label><textarea id="ssp-ob-cr-text" name="request" rows="7" minlength="' . (int) self::CHANGE_MIN . '" maxlength="' . (int) self::CHANGE_MAX . '" required placeholder="' . esc_attr__( 'What you want, what it does now, and where you see it. Or paste what your AI wrote.', 'super-speedy-settings' ) . '">' . esc_textarea( $form['request'] ?? '' ) . '</textarea></p>';
+			echo '<p><label for="ssp-ob-cr-email">' . esc_html__( 'Email for the reply', 'super-speedy-settings' ) . '</label><input type="email" id="ssp-ob-cr-email" name="email" value="' . esc_attr( $form['email'] ?? $user->user_email ) . '"></p>';
+			echo '<p><label for="ssp-ob-cr-name">' . esc_html__( 'Your name', 'super-speedy-settings' ) . '</label><input type="text" id="ssp-ob-cr-name" name="name" maxlength="100" value="' . esc_attr( $form['name'] ?? $user->display_name ) . '"></p>';
+			if ( '' !== $key ) {
+				echo '<p><label class="ssp-ob-inline"><input type="checkbox" name="use_key" value="1" id="ssp-ob-cr-key" checked> ' . esc_html__( 'Link it to my account with this site\'s licence key, so it appears in My Account > Early access', 'super-speedy-settings' ) . '</label></p>';
+			} else {
+				echo '<p class="ssp-ob-small">' . esc_html__( 'No licence key is entered on this site, so the request is not linked to an account: Dave replies by email.', 'super-speedy-settings' ) . '</p>';
+			}
+			echo '<p><label class="ssp-ob-inline"><input type="checkbox" name="include_facts" value="1" id="ssp-ob-cr-facts" checked> ' . esc_html__( 'Include this site\'s facts (shown on the right)', 'super-speedy-settings' ) . '</label></p>';
+			echo '<p><button type="submit" class="ssp-ob-btn">' . esc_html__( 'Send my request', 'super-speedy-settings' ) . ' <span aria-hidden="true">&rarr;</span></button></p>';
+			echo '<details class="ssp-ob-cr-ai"><summary>' . esc_html__( 'Let your AI write it', 'super-speedy-settings' ) . '</summary><p class="ssp-ob-small">' . esc_html__( 'Give this to Claude, ChatGPT or another assistant that can see this site, then paste what it writes above.', 'super-speedy-settings' ) . '</p><pre class="ssp-ob-cr-prompt">' . esc_html( self::change_prompt() ) . '</pre></details>';
+			echo '</div><aside class="ssp-ob-card ssp-ob-sends"><h2>' . esc_html__( 'Exactly what Submit sends', 'super-speedy-settings' ) . '</h2>';
+			echo '<p>' . esc_html__( 'Nothing is sent until you press Submit. Then this, and only this, goes to:', 'super-speedy-settings' ) . ' <code>' . esc_html( self::CHANGE_URL ) . '</code></p>';
+			$preview = self::change_payload( array(
+				'email' => $form['email'] ?? $user->user_email, 'name' => $form['name'] ?? $user->display_name,
+				'plugin' => $pick, 'request' => $form['request'] ?? '', 'include_facts' => '1',
+			) );
+			echo '<pre class="ssp-ob-preview ssp-ob-cr-header" aria-live="polite">' . esc_html( '' !== $key ? self::KEY_HEADER . ': ' . self::masked_key( $key ) : __( 'No licence key header', 'super-speedy-settings' ) ) . '</pre>';
+			echo '<pre class="ssp-ob-preview ssp-ob-cr-body" aria-live="polite">' . esc_html( wp_json_encode( $preview, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) ) . '</pre>';
+			echo '<p class="ssp-ob-small">' . esc_html__( 'The licence key goes in a request header, never in the body, and only when the box is ticked. No cookies, no other site data.', 'super-speedy-settings' ) . '</p>';
 			echo '</aside></div></form>';
 		}
 

@@ -1,6 +1,7 @@
 /* Super Speedy screen (settings 1.15.3). No network of its own: it only
    - gives each hero video its source when it scrolls into view, and plays it muted;
-   - keeps the trial form's "Exactly what Submit sends" preview in step with the fields.
+   - keeps the trial and Ask for a change forms' "Exactly what Submit sends" previews in step
+     with the fields (settings 1.16.5 added Ask for a change).
    The form itself is an ordinary POST to wp-admin, sent only when Submit is pressed. */
 (function () {
 	'use strict';
@@ -66,7 +67,39 @@
 		setInterval(tick, 1000);
 	}
 
-	var form = document.querySelector('form.ssp-ob-trial');
+	// Ask for a change: the header line (masked key, only when ticked) and the JSON body.
+	var change = document.querySelector('form.ssp-ob-change');
+	if (change) {
+		var cFacts = {}, cVersions = {};
+		try { cFacts = JSON.parse(change.getAttribute('data-facts') || '{}'); } catch (err) { cFacts = {}; }
+		try { cVersions = JSON.parse(change.getAttribute('data-versions') || '{}'); } catch (err) { cVersions = {}; }
+		var cVal = function (name) { var el = change.elements[name]; return el ? String(el.value || '').trim() : ''; };
+		var cRender = function () {
+			var plugin = cVal('plugin');
+			var keyBox = change.elements.use_key;
+			var header = change.querySelector('.ssp-ob-cr-header');
+			var body = change.querySelector('.ssp-ob-cr-body');
+			if (header) {
+				header.textContent = keyBox && keyBox.checked ? 'X-SSP-License-Key: ' + change.getAttribute('data-key') : 'No licence key header';
+			}
+			if (body) {
+				body.textContent = JSON.stringify({
+					email: cVal('email'),
+					name: cVal('name').slice(0, 100),
+					site_url: change.getAttribute('data-site-url'),
+					plugin: plugin,
+					plugin_version: cVersions[plugin] || '',
+					request: cVal('request').slice(0, 5000),
+					site_facts: change.elements.include_facts && change.elements.include_facts.checked ? cFacts : {}
+				}, null, 4);
+			}
+		};
+		change.addEventListener('input', cRender);
+		change.addEventListener('change', cRender);
+		cRender();
+	}
+
+	var form = document.querySelector('form.ssp-ob-trial:not(.ssp-ob-change)');
 	if (!form) {
 		return;
 	}
