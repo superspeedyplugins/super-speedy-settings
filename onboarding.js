@@ -1,7 +1,7 @@
 /* Super Speedy screen (settings 1.15.3). No network of its own: it only
    - gives each hero video its source when it scrolls into view, and plays it muted;
    - keeps the trial and Ask for a change forms' "Exactly what Submit sends" previews in step
-     with the fields (settings 1.16.5 added Ask for a change).
+     with the fields (settings 1.17.0 added Ask for a change).
    The form itself is an ordinary POST to wp-admin, sent only when Submit is pressed. */
 (function () {
 	'use strict';

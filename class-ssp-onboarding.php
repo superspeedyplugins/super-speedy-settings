@@ -6,7 +6,7 @@
  * - Pages, all inside the existing Super Speedy menu (admin.php?page=superspeedy&tab=...):
  *   Your plugins (the licence screen, with licence chips), For this site (recommendations worked
  *   out here), one sales page per plugin, the pack, Request a free trial, Ask for a change
- *   (settings 1.16.5) and Deals.
+ *   (settings 1.17.0) and Deals.
  * - Content comes from a static catalogue feed fetched by WP-Cron twice a day, exactly like the
  *   dashboard widget's feed: a bare GET with a generic user-agent, nothing about the site sent,
  *   faults kept and shown, the last good copy kept. No page in wp-admin ever fetches it.
