@@ -200,6 +200,34 @@ class SSP_MCP {
             'execute_callback'    => array( __CLASS__, 'exec_install_plugin' ),
         ) );
 
+        wp_register_ability( self::CATEGORY . '/request-change', array(
+            'category'            => self::CATEGORY,
+            'meta'                => array(
+                'annotations'  => array( 'readonly' => false, 'destructive' => false, 'idempotent' => false ),
+                'show_in_rest' => true,
+                'mcp'          => array( 'public' => true, 'type' => 'tool' ),
+            ),
+            'label'               => __( 'Ask Super Speedy Plugins for a change', 'super-speedy-settings' ),
+            'description'         => __( 'Send a request for a change or a new feature in one of the Super Speedy plugins to superspeedyplugins.com, exactly as the "Ask for a change" tab on the Super Speedy screen does. Look at the site first and write it precisely: the plugin and version, what the owner wants, the current behaviour, steps or URLs, the theme and the other plugins involved. Show the text to the human before sending. With use_licence_key (default true) this site\'s licence key goes in a request header so the request lands in the owner\'s My Account > Early access, where Dave replies; without a key an email is needed for the reply. Sends the site URL, the plugin version and, with include_facts (default true), this site\'s facts (WooCommerce, product count, cache plugins, page builders, plugin counts). Requires confirm=true. The server takes at most 5 requests a day per account.', 'super-speedy-settings' ),
+            'input_schema'        => array(
+                'type'                 => 'object',
+                'additionalProperties' => false,
+                'properties'           => array(
+                    'plugin'          => array( 'type' => 'string', 'description' => __( 'Plugin folder slug, e.g. super-speedy-filters, or "other".', 'super-speedy-settings' ) ),
+                    'request'         => array( 'type' => 'string', 'description' => __( 'The request, 20 to 5000 characters.', 'super-speedy-settings' ) ),
+                    'email'           => array( 'type' => 'string', 'description' => __( 'Reply address. Default: the current user\'s email.', 'super-speedy-settings' ) ),
+                    'name'            => array( 'type' => 'string' ),
+                    'include_facts'   => array( 'type' => 'boolean', 'description' => __( 'Send this site\'s facts. Default true.', 'super-speedy-settings' ) ),
+                    'use_licence_key' => array( 'type' => 'boolean', 'description' => __( 'Link it to the owner\'s account with this site\'s licence key. Default true.', 'super-speedy-settings' ) ),
+                    'confirm'         => array( 'type' => 'boolean', 'description' => __( 'Safety interlock. Must be true: this sends data to superspeedyplugins.com.', 'super-speedy-settings' ) ),
+                ),
+                'required'             => array( 'plugin', 'request', 'confirm' ),
+            ),
+            'output_schema'       => array( 'type' => 'object' ),
+            'permission_callback' => array( __CLASS__, 'can_read' ),
+            'execute_callback'    => array( __CLASS__, 'exec_request_change' ),
+        ) );
+
         wp_register_ability( self::CATEGORY . '/list-install-log', array_merge( $read, array(
             'label'               => __( 'List agent-installed plugins', 'super-speedy-settings' ),
             'description'         => __( 'The audit log of plugins installed through install-plugin: what, when, by which user, and whether it was activated. Use it to show a human exactly what an agent changed.', 'super-speedy-settings' ),
@@ -263,6 +291,32 @@ class SSP_MCP {
             return (string) $options['superspeedy_field_licensekey'];
         }
         return '';
+    }
+
+    /** ssp/request-change: the Ask for a change tab's request, sent through the same function. */
+    public static function exec_request_change( $input = array() ) {
+        if ( empty( $input['confirm'] ) ) {
+            return new WP_Error( 'ssp_confirm_required', 'Set confirm to true to send the request. Nothing was sent.' );
+        }
+        if ( ! class_exists( 'SSP_Onboarding', false ) && file_exists( __DIR__ . '/class-ssp-onboarding.php' ) ) {
+            require_once __DIR__ . '/class-ssp-onboarding.php'; // Loaded for wp-admin only; MCP runs over REST.
+        }
+        if ( ! class_exists( 'SSP_Onboarding', false ) ) {
+            return new WP_Error( 'ssp_no_onboarding', 'This settings copy has no Ask for a change.' );
+        }
+        $user    = wp_get_current_user();
+        $payload = SSP_Onboarding::change_payload( array(
+            'plugin'        => (string) ( $input['plugin'] ?? '' ),
+            'request'       => (string) ( $input['request'] ?? '' ),
+            'email'         => (string) ( $input['email'] ?? $user->user_email ),
+            'name'          => (string) ( $input['name'] ?? $user->display_name ),
+            'include_facts' => ! isset( $input['include_facts'] ) || ! empty( $input['include_facts'] ),
+        ) );
+        $result = SSP_Onboarding::send_change_request( $payload, ! isset( $input['use_licence_key'] ) || ! empty( $input['use_licence_key'] ) );
+        if ( ! $result['ok'] ) {
+            return new WP_Error( 'ssp_request_not_sent', $result['message'] );
+        }
+        return $result + array( 'sent' => $payload );
     }
 
     public static function exec_licence_status( $input = array() ) {

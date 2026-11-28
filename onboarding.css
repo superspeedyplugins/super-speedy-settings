@@ -175,6 +175,11 @@
 .ssp-ob-trial label{display:block;margin-bottom:6px;color:#fff;font-weight:700}
 .ssp-ob-trial input[type=email],.ssp-ob-trial input[type=text],.ssp-ob-trial textarea{width:100%;max-width:none;padding:10px 12px;border-radius:10px;border:1px solid rgba(209,188,255,.3);background:#0b1323;color:#fff;font-size:15px}
 .ssp-ob-trial fieldset{margin:0 0 14px;padding:0;border:0}
+.ssp-ob-change select{width:100%;max-width:none;padding:10px 12px;border-radius:10px;border:1px solid rgba(209,188,255,.3);background:#0b1323;color:#fff;font-size:15px;line-height:1.4;min-height:44px}
+.ssp-ob-cr-ai{margin-top:6px;color:#cbc3d5}
+.ssp-ob-cr-ai summary{cursor:pointer;color:#fff;font-weight:700}
+.ssp-ob-cr-prompt{margin:8px 0 0;padding:14px;border-radius:12px;background:#060e1e;border:1px solid rgba(83,213,253,.25);color:#bfefff;font-size:12.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto}
+.ssp-ob-cr-header{max-height:none}
 .ssp-ob-trial legend{margin-bottom:8px;color:#fff;font-weight:700}
 .ssp-ob-picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
 .ssp-ob-pick{display:flex!important;align-items:center;gap:8px;margin:0!important;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);font-weight:600!important;cursor:pointer}
