@@ -58,6 +58,22 @@ class SSP_MCP {
         ) );
     }
 
+    /**
+     * Where a free plugin's UPDATE is downloaded from, by slug. Separate from
+     * public_packages() (where an Install button gets it): the Install button gives the
+     * wordpress.org edition of Performance Analysis, but a copy that reaches this library's
+     * update checker carries the library, so it is the GitHub build (or an older store copy
+     * of the same code), never the wordpress.org build, whose build strips both the library
+     * and its registration. It updates to the latest GitHub stable release (Dave, 30
+     * November 2026). The version offered still comes from the plain update feed, which
+     * must therefore equal the latest GitHub release.
+     */
+    public static function update_packages() {
+        return (array) apply_filters( 'superspeedy_update_packages', array(
+            'super-speedy-performance-analysis' => 'https://github.com/superspeedyplugins/super-speedy-performance-analysis-pro/releases/latest/download/super-speedy-performance-analysis.zip',
+        ) );
+    }
+
     /** The exact package URLs approved above, for validate_package_url(). */
     public static function allowed_package_urls() {
         return array_values( self::public_packages() );

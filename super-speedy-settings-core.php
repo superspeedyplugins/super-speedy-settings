@@ -23,7 +23,7 @@ if ( class_exists( 'SuperSpeedySettingsCore', false ) || ! empty( $GLOBALS['ssp_
 }
 $GLOBALS['ssp_settings_core_bootstrapped'] = true;
 $GLOBALS['ssp_settings_selected_dir'] = __DIR__;
-$GLOBALS['ssp_settings_selected_version'] = '1.17.0';
+$GLOBALS['ssp_settings_selected_version'] = '1.17.1';
 
 require_once __DIR__ . '/abstract-class-super-speedy-settings.php';
 if ( is_admin() ) {
@@ -97,7 +97,7 @@ if (!class_exists('SuperSpeedySettingsCore')) {
         // &sv= (distinct from a plugin's own build, sent as v=). Lets auth see which
         // sites run stale settings code (e.g. still checking www, or missing a param).
         // Bump this whenever the settings code changes in a way worth tracking.
-        const SETTINGS_VERSION = '1.17.0';
+        const SETTINGS_VERSION = '1.17.1';
         // Package downloads carry the licence key in this header, never in the URL
         // (settings 1.14.3). A URL is written to access logs, proxy logs, the stored
         // update_plugins transient and the upgrader's "Downloading update from ..."
@@ -1177,14 +1177,16 @@ if (!class_exists('SuperSpeedySettingsCore')) {
         public function add_license_to_remote_update_request($update) {
             if (!isset($update->download_url)) return $update;
 
-            // A free plugin with an approved public package is downloaded from that exact
+            // A free plugin with an approved update package is downloaded from that exact
             // url and carries NO licence credentials. The feed still supplies the version,
             // so the site is told what to install by superspeedyplugins.com and fetches it
             // from the public release. Without this the free plugins inherit the licensed
             // download url and a keyless site gets a 403 where it used to get an update.
+            // update_packages(), not public_packages(): the install source (wordpress.org)
+            // would replace a GitHub build with the older wordpress.org one (1.14.10 to 1.17.0).
             $ssp_free_slug = isset($update->slug) ? (string) $update->slug : '';
-            if ($ssp_free_slug && class_exists('SSP_MCP') && method_exists('SSP_MCP', 'public_packages')) {
-                $ssp_public = SSP_MCP::public_packages();
+            if ($ssp_free_slug && class_exists('SSP_MCP') && method_exists('SSP_MCP', 'update_packages')) {
+                $ssp_public = SSP_MCP::update_packages();
                 if (isset($ssp_public[$ssp_free_slug])) {
                     $update->download_url = (string) $ssp_public[$ssp_free_slug];
                     return $update;
