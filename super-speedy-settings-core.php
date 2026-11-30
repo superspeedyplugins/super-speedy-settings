@@ -23,7 +23,7 @@ if ( class_exists( 'SuperSpeedySettingsCore', false ) || ! empty( $GLOBALS['ssp_
 }
 $GLOBALS['ssp_settings_core_bootstrapped'] = true;
 $GLOBALS['ssp_settings_selected_dir'] = __DIR__;
-$GLOBALS['ssp_settings_selected_version'] = '1.18.0';
+$GLOBALS['ssp_settings_selected_version'] = '1.18.1';
 
 require_once __DIR__ . '/abstract-class-super-speedy-settings.php';
 if ( is_admin() ) {
@@ -97,7 +97,7 @@ if (!class_exists('SuperSpeedySettingsCore')) {
         // &sv= (distinct from a plugin's own build, sent as v=). Lets auth see which
         // sites run stale settings code (e.g. still checking www, or missing a param).
         // Bump this whenever the settings code changes in a way worth tracking.
-        const SETTINGS_VERSION = '1.18.0';
+        const SETTINGS_VERSION = '1.18.1';
         // Package downloads carry the licence key in this header, never in the URL
         // (settings 1.14.3). A URL is written to access logs, proxy logs, the stored
         // update_plugins transient and the upgrader's "Downloading update from ..."
@@ -1316,13 +1316,22 @@ if (!class_exists('SuperSpeedySettingsCore')) {
                 return $args;
             }
             $args['redirection'] = 0;
-            $key = self::stored_license_key();
-            if ( '' === $key ) {
-                return $args; // The auth server refuses it as "Licence key not recognised".
-            }
             $headers = isset( $args['headers'] ) ? $args['headers'] : array();
             if ( ! is_array( $headers ) ) {
                 $headers = '' === (string) $headers ? array() : WP_Http::processHeaders( (string) $headers )['headers'];
+            }
+            // A caller that sends its own key keeps it. superspeedyplugins.com fetches each customer's
+            // zip with that customer's key, and replacing it with the site's own key made the auth
+            // server decide every My Account download on the store owner's licence (1.18.1).
+            foreach ( $headers as $name => $value ) {
+                if ( 0 === strcasecmp( (string) $name, self::LICENSE_HEADER ) && '' !== trim( (string) $value ) ) {
+                    $args['headers'] = $headers;
+                    return $args;
+                }
+            }
+            $key = self::stored_license_key();
+            if ( '' === $key ) {
+                return $args; // The auth server refuses it as "Licence key not recognised".
             }
             $headers[ self::LICENSE_HEADER ] = $key;
             $args['headers'] = $headers;
