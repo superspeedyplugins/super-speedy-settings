@@ -62,6 +62,29 @@ if ( ! class_exists( 'SSP_MCP_Setup' ) ) {
             return false;
         }
 
+        /**
+         * Why Application Passwords are off, in words the owner can act on.
+         *
+         * WordPress offers them on HTTPS and on local sites; anything else that
+         * switches them off does it through the wp_is_application_passwords_available
+         * filter. Wordfence does that by default ("Disable WordPress application
+         * passwords" is on from install, wfConfig loginSec_disableApplicationPasswords),
+         * and on an HTTPS store blaming HTTPS sent its owner the wrong way.
+         */
+        public static function application_passwords_blocker() {
+            if ( function_exists( 'wp_is_application_passwords_supported' ) && ! wp_is_application_passwords_supported() ) {
+                return __( 'Application Passwords are unavailable. Production sites need HTTPS. Local HTTP sites must use the local WordPress environment type.', 'super-speedy-settings' );
+            }
+            if ( class_exists( 'wfConfig' ) && method_exists( 'wfConfig', 'get' ) && wfConfig::get( 'loginSec_disableApplicationPasswords' ) ) {
+                return sprintf(
+                    /* translators: %s: URL of Wordfence's All Options page */
+                    __( 'Wordfence has switched Application Passwords off. In Wordfence > All Options (%s), under Brute Force Protection, untick "Disable WordPress application passwords", save, then reload this page. The connection uses one Application Password for its own agent user only.', 'super-speedy-settings' ),
+                    admin_url( 'admin.php?page=WordfenceOptions' )
+                );
+            }
+            return __( 'Application Passwords are switched off by another plugin or by the site\'s own code (the wp_is_application_passwords_available filter returns false). Security plugins often do this; allow Application Passwords there, then reload this page.', 'super-speedy-settings' );
+        }
+
         private static function connection_name() {
             $parts = wp_parse_url( home_url( '/' ) );
             $site  = isset( $parts['host'] ) ? $parts['host'] : 'wordpress';
@@ -333,7 +356,7 @@ if ( ! class_exists( 'SSP_MCP_Setup' ) ) {
                 wp_send_json_error( array( 'message' => $user->get_error_message() ), 500 );
             }
             if ( ! self::application_passwords_available( $user ) ) {
-                wp_send_json_error( array( 'message' => __( 'Application Passwords are not available. Use HTTPS, or mark a local development site as a local environment.', 'super-speedy-settings' ) ), 400 );
+                wp_send_json_error( array( 'message' => self::application_passwords_blocker() ), 400 );
             }
 
             $allow_execute = ! empty( $_POST['allow_execute'] );
@@ -442,7 +465,7 @@ if ( ! class_exists( 'SSP_MCP_Setup' ) ) {
                             <li><?php esc_html_e( 'Generate the configuration, paste it into your MCP client configuration file, then restart your AI assistant.', 'super-speedy-settings' ); ?></li>
                         </ol>
                         <?php if ( ! $has_licence ) : ?><p class="notice notice-warning inline"><?php esc_html_e( 'You can connect without a licence, but the assistant cannot download other Super Speedy plugins until a licence is entered.', 'super-speedy-settings' ); ?></p><?php endif; ?>
-                        <?php if ( ! $app_password ) : ?><p class="notice notice-error inline"><?php esc_html_e( 'Application Passwords are unavailable. Production sites need HTTPS. Local HTTP sites must use the local WordPress environment type.', 'super-speedy-settings' ); ?></p><?php endif; ?>
+                        <?php if ( ! $app_password ) : ?><p class="notice notice-error inline"><?php echo esc_html( self::application_passwords_blocker() ); ?></p><?php endif; ?>
                     </div>
                 </div>
 
