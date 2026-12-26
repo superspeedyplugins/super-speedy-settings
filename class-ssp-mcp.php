@@ -314,11 +314,11 @@ class SSP_MCP {
         if ( empty( $input['confirm'] ) ) {
             return new WP_Error( 'ssp_confirm_required', 'Set confirm to true to send the request. Nothing was sent.' );
         }
-        if ( ! class_exists( 'SSP_Onboarding', false ) && file_exists( __DIR__ . '/class-ssp-onboarding.php' ) ) {
-            require_once __DIR__ . '/class-ssp-onboarding.php'; // Loaded for wp-admin only; MCP runs over REST.
-        }
-        if ( ! class_exists( 'SSP_Onboarding', false ) ) {
-            return new WP_Error( 'ssp_no_onboarding', 'This settings copy has no Ask for a change.' );
+        try {
+            ssp_settings_load_file( 'class-ssp-onboarding.php', 'SSP_Onboarding' ); // Loaded for wp-admin only; MCP runs over REST.
+        } catch ( Throwable $error ) {
+            ssp_settings_report_load_error( 'Ask for a change', $error );
+            return new WP_Error( 'ssp_no_onboarding', 'Nothing was sent, because a file could not be loaded: ' . $error->getMessage() );
         }
         $user    = wp_get_current_user();
         $payload = SSP_Onboarding::change_payload( array(

@@ -512,7 +512,15 @@ if ( ! class_exists( 'SSP_Onboarding', false ) ) {
 		private static function icon( $name ) {
 			static $map = null;
 			if ( null === $map ) {
-				$map = is_file( __DIR__ . '/onboarding-icons.php' ) ? (array) include __DIR__ . '/onboarding-icons.php' : array();
+				try {
+					$map = is_readable( __DIR__ . '/onboarding-icons.php' ) ? include __DIR__ . '/onboarding-icons.php' : null;
+					if ( ! is_array( $map ) ) {
+						throw new RuntimeException( 'onboarding-icons.php is missing or incomplete.' );
+					}
+				} catch ( Throwable $error ) {
+					$map = array();
+					ssp_settings_report_load_error( __( 'the feature icons', 'super-speedy-settings' ), $error );
+				}
 			}
 			$kind = isset( $map[ $name ] ) ? $map[ $name ] : '';
 			if ( 'svg' === $kind ) {
