@@ -572,7 +572,59 @@ class SSP_MCP {
         return $temporary;
     }
 
+    /**
+     * Whether the current user is the dedicated agent user with "Allow installation" ticked. Holding the
+     * ssp_install_plugins capability alone is not enough: any role editor can give that to any account.
+     */
+    private static function is_permitted_agent() {
+        return is_user_logged_in()
+            && get_current_user_id() === (int) get_option( 'ssp_mcp_agent_user_id', 0 )
+            && current_user_can( self::CAP_INSTALL );
+    }
+
+    /**
+     * Install or activate one plugin of the range.
+     *
+     * The agent user does not hold WordPress's install_plugins and activate_plugins, so it is lent them here and only
+     * here. map_meta_cap still applies, so DISALLOW_FILE_MODS and a multisite network's policy keep refusing.
+     */
     public static function exec_install_plugin( $input = array() ) {
+        if ( ! self::is_permitted_agent() ) {
+            return self::install_plugin( $input );
+        }
+        $agent_id = get_current_user_id();
+        $lend     = function ( $allcaps, $caps, $args, $user ) use ( $agent_id ) {
+            if ( (int) $user->ID === $agent_id ) {
+                $allcaps['install_plugins']  = true;
+                $allcaps['activate_plugins'] = true;
+            }
+            return $allcaps;
+        };
+        add_filter( 'user_has_cap', $lend, 10, 4 );
+        try {
+            return self::install_plugin( $input );
+        } finally {
+            remove_filter( 'user_has_cap', $lend, 10 );
+        }
+    }
+
+    /**
+     * Until 1.19.1 the agent user was given install_plugins and activate_plugins to keep. Take them back once. This runs
+     * whether or not MCP is switched on, because the account and its password outlive that switch.
+     */
+    public static function withdraw_stored_plugin_caps() {
+        if ( get_option( 'ssp_mcp_agent_caps_withdrawn' ) ) {
+            return;
+        }
+        $agent = get_user_by( 'id', (int) get_option( 'ssp_mcp_agent_user_id', 0 ) );
+        if ( $agent ) {
+            $agent->remove_cap( 'install_plugins' );
+            $agent->remove_cap( 'activate_plugins' );
+        }
+        update_option( 'ssp_mcp_agent_caps_withdrawn', '1', true );
+    }
+
+    private static function install_plugin( $input ) {
         $slug     = isset( $input['slug'] ) ? sanitize_key( $input['slug'] ) : '';
         $activate = array_key_exists( 'activate', $input ) ? (bool) $input['activate'] : true;
 

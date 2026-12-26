@@ -263,9 +263,9 @@ if ( ! class_exists( 'SSP_MCP_Setup' ) ) {
                 }
             }
             if ( $allow_install ) {
+                // Never WordPress's own plugin capabilities: those reach every plugin through core's REST API.
+                // SSP_MCP::exec_install_plugin() lends them for the length of one approved install.
                 $user->add_cap( 'ssp_install_plugins' );
-                $user->add_cap( 'install_plugins' );
-                $user->add_cap( 'activate_plugins' );
             }
             update_user_meta( $user->ID, 'ssp_mcp_allow_execute', $allow_execute ? '1' : '0' );
             update_user_meta( $user->ID, 'ssp_mcp_allow_install', $allow_install ? '1' : '0' );
