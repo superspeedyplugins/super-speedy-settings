@@ -32,56 +32,25 @@ if ( ! function_exists( 'superspeedy_mcp_enabled' ) ) {
     }
 }
 
-if ( ! function_exists( 'ssp_settings_load_file' ) ) {
-    /**
-     * Load one of this library's own files, or throw. A file can be missing for a moment while a plugin is being
-     * replaced, and for good after an interrupted upload. $declares is the class or function the file exists for:
-     * a file cut short can still be valid PHP. (include, because a failed require cannot be caught before PHP 8.)
-     */
-    function ssp_settings_load_file( $file, $declares ) {
-        $path = __DIR__ . '/' . $file;
-        if ( ! is_readable( $path ) || false === ( include_once $path )
-            || ! ( class_exists( $declares, false ) || function_exists( $declares ) ) ) {
-            throw new RuntimeException( $file . ' is missing or incomplete.' );
+// load-files.php says which file is missing or damaged. When it is the one, the core has to say so.
+try {
+    $ssp_error = is_readable( __DIR__ . '/load-files.php' ) && false !== ( include_once __DIR__ . '/load-files.php' ) && function_exists( 'ssp_settings_load_update_checker' )
+        ? '' : 'load-files.php is missing or incomplete.';
+} catch ( ParseError $ssp_error ) {
+    $ssp_error = 'load-files.php is damaged: ' . $ssp_error->getMessage();
+}
+if ( '' !== $ssp_error ) {
+    // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- a real fault that would otherwise be hidden
+    error_log( 'Super Speedy: the shared settings did not run in this request. In ' . basename( dirname( __DIR__ ) ) . ', ' . $ssp_error );
+    add_action( 'admin_notices', static function () use ( $ssp_error ) {
+        if ( current_user_can( 'activate_plugins' ) ) {
+            /* translators: 1: a plugin's folder. 2: the file and the error. */
+            echo '<div class="notice notice-error"><p>' . esc_html( sprintf( __( 'Super Speedy: the shared settings are not running because a file in the plugin %1$s could not be loaded: %2$s If this message stays after a minute, install that plugin again. Your settings are kept.', 'super-speedy-settings' ), basename( dirname( __DIR__ ) ), $ssp_error ) ) . '</p></div>';
         }
-    }
-
-    /** Say, in the log and to administrators, what is not running in this request and which file is the reason. */
-    function ssp_settings_report_load_error( $what, $error ) {
-        $file    = str_replace( __DIR__ . '/', '', $error->getFile() );
-        $message = $error->getMessage() . ( $error instanceof ParseError ? ' (' . $file . ' is damaged, line ' . $error->getLine() . ')' : '' );
-        $plugin  = basename( dirname( __DIR__ ) );
-        // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- a real fault that would otherwise be hidden
-        error_log( "Super Speedy: $what did not run in this request because a file in $plugin/" . basename( __DIR__ ) . ' could not be loaded: ' . $message );
-        $notice = static function () use ( $what, $plugin, $message ) {
-            if ( current_user_can( 'activate_plugins' ) ) {
-                /* translators: 1: the part that is not running. 2: a plugin's folder. 3: the file and the error. */
-                echo '<div class="notice notice-error"><p>' . esc_html( sprintf( __( 'Super Speedy: %1$s is not running because one of its files in the plugin %2$s could not be loaded: %3$s If this message stays after a minute, install that plugin again. Your settings are kept.', 'super-speedy-settings' ), $what, $plugin, $message ) ) . '</p></div>';
-            }
-        };
-        add_action( 'admin_notices', $notice );
-        add_action( 'network_admin_notices', $notice );
-    }
-
-    /** The update checker: its classes load by name later in the request, so load each one it uses now. */
-    function ssp_settings_load_update_checker() {
-        $dir = 'plugin-update-checker/';
-        foreach ( array( 'load-v5p4.php', 'Puc/v5p4/Autoloader.php', 'Puc/v5p4/PucFactory.php', 'Puc/v5/PucFactory.php' ) as $file ) {
-            if ( ! is_readable( __DIR__ . '/' . $dir . $file ) ) {
-                throw new RuntimeException( $dir . $file . ' is missing.' );
-            }
-        }
-        ssp_settings_load_file( $dir . 'plugin-update-checker.php', 'SuperSpeedy\\PluginUpdateChecker\\v5\\PucFactory' );
-        if ( ! \SuperSpeedy\PluginUpdateChecker\v5\PucFactory::getLatestClassVersion( 'Plugin\\UpdateChecker' ) ) {
-            throw new RuntimeException( $dir . 'load-v5p4.php is incomplete.' );
-        }
-        $classes = array( 'Utils', 'Metadata', 'Update', 'InstalledPackage', 'StateStore', 'Scheduler', 'UpgraderStatus', 'UpdateChecker', 'Plugin\\Package', 'Plugin\\Update', 'Plugin\\PluginInfo', 'Plugin\\Ui', 'Plugin\\UpdateChecker' );
-        foreach ( $classes as $class ) {
-            if ( ! class_exists( 'SuperSpeedy\\PluginUpdateChecker\\v5p4\\' . $class ) ) {
-                throw new RuntimeException( $dir . 'Puc/v5p4/' . str_replace( '\\', '/', $class ) . '.php is missing or incomplete.' );
-            }
-        }
-    }
+    } );
+    remove_action( 'plugins_loaded', 'ssp_dashboard_widget_load', -9998 );
+    unset( $ssp_error );
+    return;
 }
 
 // Load every file this request needs before anything is hooked, defined or marked as loaded: all of the library runs, or none.
@@ -96,16 +65,19 @@ try {
     // Loaded always, because the settings page's own install button calls SSP_MCP::exec_install_plugin() and must work on a
     // site that has never opted into MCP. The file declares one class and hooks nothing.
     ssp_settings_load_file( 'class-ssp-mcp.php', 'SSP_MCP' );
+    ssp_settings_load_file( 'class-ssp-mcp-agent-caps.php', 'SSP_MCP_Agent_Caps' );
     if ( $ssp_is_mcp ) {
         ssp_settings_load_file( 'class-ssp-official-mcp-adapter.php', 'SSP_Official_MCP_Adapter' );
         ssp_settings_load_file( 'class-ssp-mcp-package-loader.php', 'ssp_mcp_register_package_loader' );
-        SSP_Official_MCP_Adapter::load();
+        ssp_settings_load_file( 'class-ssp-mcp-adapter-files.php', 'SSP_MCP_Adapter_Files' );
+        SSP_MCP_Adapter_Files::load();
         if ( function_exists( 'wp_register_ability' ) ) {
             ssp_settings_load_file( 'class-superspeedy-mcp-config.php', 'SuperSpeedy_MCP_Config' );
         }
         ssp_settings_load_file( 'class-ssp-mcp-setup.php', 'SSP_MCP_Setup' );
     }
     if ( $ssp_is_admin ) {
+        ssp_settings_load_file( 'class-ssp-registered-plugins.php', 'SSP_Registered_Plugins' );
         ssp_settings_load_file( 'class-ssp-dashboard-widget.php', 'SSP_Dashboard_Widget' );
         ssp_settings_load_file( 'class-ssp-onboarding.php', 'SSP_Onboarding' );
     }
@@ -119,7 +91,7 @@ try {
 
 $GLOBALS['ssp_settings_core_bootstrapped'] = true;
 $GLOBALS['ssp_settings_selected_dir'] = __DIR__;
-$GLOBALS['ssp_settings_selected_version'] = '1.20.0';
+$GLOBALS['ssp_settings_selected_version'] = '1.20.1';
 
 // Use the official WordPress MCP Adapter. An already-loaded standalone plugin
 // or Composer copy wins; otherwise the selected settings core starts its bundle.
@@ -133,7 +105,7 @@ if ( $ssp_is_mcp ) {
 // copies registering nine times. Version-gated on the core Abilities API, and only on a
 // site that has opted into MCP.
 // First on init, ahead of the REST and AJAX handlers the agent user could reach.
-add_action( 'init', array( 'SSP_MCP', 'withdraw_stored_plugin_caps' ), 0 );
+add_action( 'init', array( 'SSP_MCP_Agent_Caps', 'withdraw' ), 0 );
 if ( $ssp_is_mcp && function_exists( 'wp_register_ability' ) ) {
     SSP_MCP::init();
 }
@@ -157,7 +129,7 @@ if (!class_exists('SuperSpeedySettingsCore')) {
         // &sv= (distinct from a plugin's own build, sent as v=). Lets auth see which
         // sites run stale settings code (e.g. still checking www, or missing a param).
         // Bump this whenever the settings code changes in a way worth tracking.
-        const SETTINGS_VERSION = '1.20.0';
+        const SETTINGS_VERSION = '1.20.1';
         // Package downloads carry the licence key in this header, never in the URL
         // (settings 1.14.3). A URL is written to access logs, proxy logs, the stored
         // update_plugins transient and the upgrader's "Downloading update from ..."

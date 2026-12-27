@@ -314,6 +314,7 @@ class SSP_MCP {
         if ( empty( $input['confirm'] ) ) {
             return new WP_Error( 'ssp_confirm_required', 'Set confirm to true to send the request. Nothing was sent.' );
         }
+        require_once __DIR__ . '/load-files.php';
         try {
             ssp_settings_load_file( 'class-ssp-onboarding.php', 'SSP_Onboarding' ); // Loaded for wp-admin only; MCP runs over REST.
         } catch ( Throwable $error ) {
@@ -608,20 +609,10 @@ class SSP_MCP {
         }
     }
 
-    /**
-     * Until 1.19.1 the agent user was given install_plugins and activate_plugins to keep. Take them back once. This runs
-     * whether or not MCP is switched on, because the account and its password outlive that switch.
-     */
+    /** For the core of 1.20.0, which PHP can go on running from its cache for a moment after an update. */
     public static function withdraw_stored_plugin_caps() {
-        if ( get_option( 'ssp_mcp_agent_caps_withdrawn' ) ) {
-            return;
-        }
-        $agent = get_user_by( 'id', (int) get_option( 'ssp_mcp_agent_user_id', 0 ) );
-        if ( $agent ) {
-            $agent->remove_cap( 'install_plugins' );
-            $agent->remove_cap( 'activate_plugins' );
-        }
-        update_option( 'ssp_mcp_agent_caps_withdrawn', '1', true );
+        require_once __DIR__ . '/class-ssp-mcp-agent-caps.php';
+        SSP_MCP_Agent_Caps::withdraw();
     }
 
     private static function install_plugin( $input ) {

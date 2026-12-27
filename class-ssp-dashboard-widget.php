@@ -75,7 +75,12 @@ if ( ! class_exists( 'SSP_Dashboard_Widget', false ) ) {
 			// Plugins registered with the settings core, plus the folder of every plugin carrying a
 			// 1.15.2+ copy. The second list is all there is when an old-style copy owns the settings
 			// class and the core never loaded (see super-speedy-settings.php).
-			$core  = class_exists( 'SuperSpeedySettingsCore', false ) ? SuperSpeedySettingsCore::registered_plugin_slugs() : array();
+			if ( ! class_exists( 'SuperSpeedySettingsCore', false ) ) {
+				$core = array();
+			} else {
+				require_once __DIR__ . '/class-ssp-registered-plugins.php';
+				$core = SSP_Registered_Plugins::slugs();
+			}
 			$hosts = isset( $GLOBALS['ssp_dashboard_widget_hosts'] ) ? array_map( 'sanitize_key', (array) $GLOBALS['ssp_dashboard_widget_hosts'] ) : array();
 			return array_values( array_unique( array_merge( $core, $hosts ) ) );
 		}
