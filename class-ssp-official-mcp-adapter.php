@@ -131,8 +131,11 @@ if ( ! class_exists( 'SSP_Official_MCP_Adapter' ) ) {
             self::start( $adapter_class, 'bundled' );
             // The Adapter starts its server at priority 15 of every REST request, the block cart's included.
             add_action( 'rest_api_init', array( __CLASS__, 'load_server' ), 14 );
-            if ( is_admin() && ! wp_doing_ajax() ) {
-                add_action( 'admin_init', array( __CLASS__, 'load_server' ) ); // so that an administrator is told
+            // So that an administrator is told, but not on every screen: it is about 40 files.
+            $screen = $GLOBALS['pagenow'] ?? '';
+            // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- which screen is asked for, nothing is changed
+            if ( is_admin() && ( 'plugins.php' === $screen || ( 'admin.php' === $screen && 'superspeedy' === ( $_GET['page'] ?? '' ) ) ) ) {
+                add_action( 'admin_init', array( __CLASS__, 'load_server' ) );
             }
         }
 
