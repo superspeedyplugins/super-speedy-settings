@@ -21,14 +21,6 @@ if (!defined('ABSPATH')) { return; }
 if ( class_exists( 'SuperSpeedySettingsCore', false ) || ! empty( $GLOBALS['ssp_settings_core_bootstrapped'] ) ) {
     return;
 }
-$GLOBALS['ssp_settings_core_bootstrapped'] = true;
-$GLOBALS['ssp_settings_selected_dir'] = __DIR__;
-$GLOBALS['ssp_settings_selected_version'] = '1.19.1';
-
-require_once __DIR__ . '/abstract-class-super-speedy-settings.php';
-if ( is_admin() ) {
-    require_once __DIR__ . '/plugin-update-checker/plugin-update-checker.php';
-}
 
 if ( ! function_exists( 'superspeedy_mcp_enabled' ) ) {
     /** MCP is an explicit site-admin opt-in. */
@@ -40,57 +32,123 @@ if ( ! function_exists( 'superspeedy_mcp_enabled' ) ) {
     }
 }
 
+if ( ! function_exists( 'ssp_settings_load_file' ) ) {
+    /**
+     * Load one of this library's own files, or throw. A file can be missing for a moment while a plugin is being
+     * replaced, and for good after an interrupted upload. $declares is the class or function the file exists for:
+     * a file cut short can still be valid PHP. (include, because a failed require cannot be caught before PHP 8.)
+     */
+    function ssp_settings_load_file( $file, $declares ) {
+        $path = __DIR__ . '/' . $file;
+        if ( ! is_readable( $path ) || false === ( include_once $path )
+            || ! ( class_exists( $declares, false ) || function_exists( $declares ) ) ) {
+            throw new RuntimeException( $file . ' is missing or incomplete.' );
+        }
+    }
+
+    /** Say, in the log and to administrators, what is not running in this request and which file is the reason. */
+    function ssp_settings_report_load_error( $what, $error ) {
+        $file    = str_replace( __DIR__ . '/', '', $error->getFile() );
+        $message = $error->getMessage() . ( $error instanceof ParseError ? ' (' . $file . ' is damaged, line ' . $error->getLine() . ')' : '' );
+        $plugin  = basename( dirname( __DIR__ ) );
+        // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- a real fault that would otherwise be hidden
+        error_log( "Super Speedy: $what did not run in this request because a file in $plugin/" . basename( __DIR__ ) . ' could not be loaded: ' . $message );
+        $notice = static function () use ( $what, $plugin, $message ) {
+            if ( current_user_can( 'activate_plugins' ) ) {
+                /* translators: 1: the part that is not running. 2: a plugin's folder. 3: the file and the error. */
+                echo '<div class="notice notice-error"><p>' . esc_html( sprintf( __( 'Super Speedy: %1$s is not running because one of its files in the plugin %2$s could not be loaded: %3$s If this message stays after a minute, install that plugin again. Your settings are kept.', 'super-speedy-settings' ), $what, $plugin, $message ) ) . '</p></div>';
+            }
+        };
+        add_action( 'admin_notices', $notice );
+        add_action( 'network_admin_notices', $notice );
+    }
+
+    /** The update checker: its classes load by name later in the request, so load each one it uses now. */
+    function ssp_settings_load_update_checker() {
+        $dir = 'plugin-update-checker/';
+        foreach ( array( 'load-v5p4.php', 'Puc/v5p4/Autoloader.php', 'Puc/v5p4/PucFactory.php', 'Puc/v5/PucFactory.php' ) as $file ) {
+            if ( ! is_readable( __DIR__ . '/' . $dir . $file ) ) {
+                throw new RuntimeException( $dir . $file . ' is missing.' );
+            }
+        }
+        ssp_settings_load_file( $dir . 'plugin-update-checker.php', 'SuperSpeedy\\PluginUpdateChecker\\v5\\PucFactory' );
+        if ( ! \SuperSpeedy\PluginUpdateChecker\v5\PucFactory::getLatestClassVersion( 'Plugin\\UpdateChecker' ) ) {
+            throw new RuntimeException( $dir . 'load-v5p4.php is incomplete.' );
+        }
+        $classes = array( 'Utils', 'Metadata', 'Update', 'InstalledPackage', 'StateStore', 'Scheduler', 'UpgraderStatus', 'UpdateChecker', 'Plugin\\Package', 'Plugin\\Update', 'Plugin\\PluginInfo', 'Plugin\\Ui', 'Plugin\\UpdateChecker' );
+        foreach ( $classes as $class ) {
+            if ( ! class_exists( 'SuperSpeedy\\PluginUpdateChecker\\v5p4\\' . $class ) ) {
+                throw new RuntimeException( $dir . 'Puc/v5p4/' . str_replace( '\\', '/', $class ) . '.php is missing or incomplete.' );
+            }
+        }
+    }
+}
+
+// Load every file this request needs before anything is hooked, defined or marked as loaded: all of the library runs, or none.
+// Only the loading is inside the try, so an error in the library's own work is not caught here.
+$ssp_is_mcp   = superspeedy_mcp_enabled();
+$ssp_is_admin = is_admin() || wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI );
+try {
+    ssp_settings_load_file( 'abstract-class-super-speedy-settings.php', 'SuperSpeedySettings' );
+    if ( is_admin() ) {
+        ssp_settings_load_update_checker();
+    }
+    // Loaded always, because the settings page's own install button calls SSP_MCP::exec_install_plugin() and must work on a
+    // site that has never opted into MCP. The file declares one class and hooks nothing.
+    ssp_settings_load_file( 'class-ssp-mcp.php', 'SSP_MCP' );
+    if ( $ssp_is_mcp ) {
+        ssp_settings_load_file( 'class-ssp-official-mcp-adapter.php', 'SSP_Official_MCP_Adapter' );
+        ssp_settings_load_file( 'class-ssp-mcp-package-loader.php', 'ssp_mcp_register_package_loader' );
+        SSP_Official_MCP_Adapter::load();
+        if ( function_exists( 'wp_register_ability' ) ) {
+            ssp_settings_load_file( 'class-superspeedy-mcp-config.php', 'SuperSpeedy_MCP_Config' );
+        }
+        ssp_settings_load_file( 'class-ssp-mcp-setup.php', 'SSP_MCP_Setup' );
+    }
+    if ( $ssp_is_admin ) {
+        ssp_settings_load_file( 'class-ssp-dashboard-widget.php', 'SSP_Dashboard_Widget' );
+        ssp_settings_load_file( 'class-ssp-onboarding.php', 'SSP_Onboarding' );
+    }
+} catch ( Throwable $ssp_error ) {
+    ssp_settings_report_load_error( 'the shared Super Speedy screen (licences, updates and MCP)', $ssp_error );
+    // The loader requires the dashboard widget by itself when the core has not: it is part of what sits out.
+    remove_action( 'plugins_loaded', 'ssp_dashboard_widget_load', -9998 );
+    unset( $ssp_is_mcp, $ssp_is_admin, $ssp_error );
+    return;
+}
+
+$GLOBALS['ssp_settings_core_bootstrapped'] = true;
+$GLOBALS['ssp_settings_selected_dir'] = __DIR__;
+$GLOBALS['ssp_settings_selected_version'] = '1.20.0';
+
 // Use the official WordPress MCP Adapter. An already-loaded standalone plugin
-// or Composer copy wins; otherwise the selected settings core loads its bundle.
-if ( superspeedy_mcp_enabled() && file_exists( __DIR__ . '/class-ssp-official-mcp-adapter.php' ) ) {
-    require_once __DIR__ . '/class-ssp-official-mcp-adapter.php';
+// or Composer copy wins; otherwise the selected settings core starts its bundle.
+if ( $ssp_is_mcp ) {
     SSP_Official_MCP_Adapter::bootstrap();
 }
 
 // Shared `ssp` ability surface (licence status, and installing the rest of the range
 // from this site's own licence). Lives here so one implementation reaches every Super
 // Speedy plugin on its next settings sync; SSP_MCP::init() guards against the nine
-// copies registering nine times. Version-gated on the core Abilities API.
-// The class itself is loaded ALWAYS, because the settings page's own install
-// button calls SSP_MCP::exec_install_plugin() and must work on a site that has
-// never opted into MCP. Only the ABILITY REGISTRATION is gated on the opt-in.
-// Defining the class has no side effects: the file declares one class and hooks
-// nothing at include time.
-if ( file_exists( __DIR__ . '/class-ssp-mcp.php' ) ) {
-    require_once __DIR__ . '/class-ssp-mcp.php';
-    // First on init, ahead of the REST and AJAX handlers the agent user could reach.
-    add_action( 'init', array( 'SSP_MCP', 'withdraw_stored_plugin_caps' ), 0 );
-    if ( superspeedy_mcp_enabled() && function_exists( 'wp_register_ability' ) && class_exists( 'SSP_MCP' ) ) {
-        SSP_MCP::init();
-    }
+// copies registering nine times. Version-gated on the core Abilities API, and only on a
+// site that has opted into MCP.
+// First on init, ahead of the REST and AJAX handlers the agent user could reach.
+add_action( 'init', array( 'SSP_MCP', 'withdraw_stored_plugin_caps' ), 0 );
+if ( $ssp_is_mcp && function_exists( 'wp_register_ability' ) ) {
+    SSP_MCP::init();
 }
-// Shared config base (SuperSpeedy_MCP_Config): opt-in <slug>/get-config +
-// <slug>/update-config for any plugin that instantiates it with its settings
-// registry. Defining the class activates nothing by itself.
-if ( superspeedy_mcp_enabled()
-    && file_exists( __DIR__ . '/class-superspeedy-mcp-config.php' )
-    && function_exists( 'wp_register_ability' ) ) {
-    require_once __DIR__ . '/class-superspeedy-mcp-config.php';
-}
-if ( superspeedy_mcp_enabled() && file_exists( __DIR__ . '/class-ssp-mcp-setup.php' ) ) {
-    require_once __DIR__ . '/class-ssp-mcp-setup.php';
+if ( $ssp_is_mcp ) {
     SSP_MCP_Setup::init();
 }
-// The Super Speedy Plugins dashboard widget (settings 1.15.0): admin screens and the cron
-// request that fetches its feed only, so a front-end request never even loads the file.
-// The wordpress.org editions delete this whole submodule, so they never carry it.
-if ( ( is_admin() || wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) )
-    && file_exists( __DIR__ . '/class-ssp-dashboard-widget.php' ) ) {
-    require_once __DIR__ . '/class-ssp-dashboard-widget.php';
+// The Super Speedy Plugins dashboard widget (settings 1.15.0), and the Super Speedy screen's onboarding and
+// sales pages, the deals bubble, the trial key pick-up and the catalogue fetch (settings 1.15.3): admin screens,
+// WP-CLI and the cron request that fetches their feeds only, so a front-end request never even loads the files.
+// The wordpress.org editions delete this whole submodule, so they never carry them.
+if ( $ssp_is_admin ) {
     SSP_Dashboard_Widget::bootstrap();
-}
-// The Super Speedy screen's onboarding and sales pages, the deals bubble, the trial key pick-up
-// and the catalogue fetch (settings 1.15.3). Admin, cron and WP-CLI only, like the widget.
-if ( ( is_admin() || wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) )
-    && file_exists( __DIR__ . '/class-ssp-onboarding.php' ) ) {
-    require_once __DIR__ . '/class-ssp-onboarding.php';
     SSP_Onboarding::bootstrap();
 }
+unset( $ssp_is_mcp, $ssp_is_admin );
 use SuperSpeedy\PluginUpdateChecker\v5\PucFactory;
 if (!class_exists('SuperSpeedySettingsCore')) {
     class SuperSpeedySettingsCore extends SuperSpeedySettings {
@@ -99,7 +157,7 @@ if (!class_exists('SuperSpeedySettingsCore')) {
         // &sv= (distinct from a plugin's own build, sent as v=). Lets auth see which
         // sites run stale settings code (e.g. still checking www, or missing a param).
         // Bump this whenever the settings code changes in a way worth tracking.
-        const SETTINGS_VERSION = '1.19.1';
+        const SETTINGS_VERSION = '1.20.0';
         // Package downloads carry the licence key in this header, never in the URL
         // (settings 1.14.3). A URL is written to access logs, proxy logs, the stored
         // update_plugins transient and the upgrader's "Downloading update from ..."

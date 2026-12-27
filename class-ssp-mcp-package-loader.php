@@ -47,7 +47,8 @@ if ( ! function_exists( 'ssp_mcp_register_package_loader' ) ) {
 
                 $file = $base_dir . str_replace( '\\', '/', $relative ) . '.php';
                 $file = realpath( $file );
-                if ( false !== $file && 0 === strpos( $file, $base_dir ) ) {
+                // realpath() remembers a file that has just been replaced; is_readable() looks.
+                if ( false !== $file && 0 === strpos( $file, $base_dir ) && is_readable( $file ) ) {
                     require_once $file;
                 }
                 return;

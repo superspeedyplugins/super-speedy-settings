@@ -15,6 +15,50 @@ if ( ! class_exists( 'SSP_Official_MCP_Adapter' ) ) {
     class SSP_Official_MCP_Adapter {
         const VERSION = '0.5.0';
 
+        // What the bundled Adapter loads by name while it starts its server on a REST request, what others build on first.
+        // tests/test-missing-files.sh fails if a new Adapter version loads a file that is not listed.
+        const SERVER_CLASSES = array(
+            'WP\\McpSchema\\Common\\AbstractDataTransferObject',
+            'WP\\McpSchema\\Common\\Traits\\ValidatesRequiredFields',
+            'WP\\McpSchema\\Common\\Protocol\\DTO\\BaseMetadata',
+            'WP\\McpSchema\\Server\\Tools\\DTO\\ToolAnnotations',
+            'WP\\McpSchema\\Server\\Tools\\DTO\\ToolInputSchema',
+            'WP\\McpSchema\\Server\\Tools\\DTO\\ToolOutputSchema',
+            'WP\\McpSchema\\Server\\Tools\\DTO\\Tool',
+            'WP\\MCP\\Infrastructure\\ErrorHandling\\Contracts\\McpErrorHandlerInterface',
+            'WP\\MCP\\Infrastructure\\ErrorHandling\\ErrorLogMcpErrorHandler',
+            'WP\\MCP\\Infrastructure\\Observability\\Contracts\\McpObservabilityHandlerInterface',
+            'WP\\MCP\\Infrastructure\\Observability\\NullMcpObservabilityHandler',
+            'WP\\MCP\\Domain\\Contracts\\McpComponentInterface',
+            'WP\\MCP\\Domain\\Utils\\McpAnnotationMapper',
+            'WP\\MCP\\Domain\\Utils\\McpNameSanitizer',
+            'WP\\MCP\\Domain\\Utils\\McpValidator',
+            'WP\\MCP\\Domain\\Utils\\SchemaTransformer',
+            'WP\\MCP\\Domain\\Tools\\McpTool',
+            'WP\\MCP\\Domain\\Tools\\RegisterAbilityAsMcpTool',
+            'WP\\MCP\\Abilities\\McpAbilityHelperTrait',
+            'WP\\MCP\\Abilities\\DiscoverAbilitiesAbility',
+            'WP\\MCP\\Abilities\\ExecuteAbilityAbility',
+            'WP\\MCP\\Abilities\\GetAbilityInfoAbility',
+            'WP\\MCP\\Handlers\\HandlerHelperTrait',
+            'WP\\MCP\\Handlers\\Initialize\\InitializeHandler',
+            'WP\\MCP\\Handlers\\Prompts\\PromptsHandler',
+            'WP\\MCP\\Handlers\\Resources\\ResourcesHandler',
+            'WP\\MCP\\Handlers\\System\\SystemHandler',
+            'WP\\MCP\\Handlers\\Tools\\ToolsHandler',
+            'WP\\MCP\\Transport\\Contracts\\McpTransportInterface',
+            'WP\\MCP\\Transport\\Contracts\\McpRestTransportInterface',
+            'WP\\MCP\\Transport\\Infrastructure\\McpTransportHelperTrait',
+            'WP\\MCP\\Transport\\Infrastructure\\McpTransportContext',
+            'WP\\MCP\\Transport\\Infrastructure\\HttpRequestHandler',
+            'WP\\MCP\\Transport\\Infrastructure\\RequestRouter',
+            'WP\\MCP\\Transport\\HttpTransport',
+            'WP\\MCP\\Core\\McpComponentRegistry',
+            'WP\\MCP\\Core\\McpTransportFactory',
+            'WP\\MCP\\Core\\McpServer',
+            'WP\\MCP\\Servers\\DefaultServerFactory',
+        );
+
         private static $status = array(
             'available' => false,
             'provider'  => 'unavailable',
@@ -22,6 +66,25 @@ if ( ! class_exists( 'SSP_Official_MCP_Adapter' ) ) {
             'version'   => '',
             'message'   => '',
         );
+        private static $bundled = false;
+
+        /**
+         * Load the bundled Adapter's class, unless another copy is loaded already. Hooks nothing but the class loader.
+         * Throws when the file is missing or damaged.
+         */
+        public static function load() {
+            if ( ! function_exists( 'wp_register_ability' ) || version_compare( PHP_VERSION, '7.4', '<' )
+                || class_exists( '\\WP\\MCP\\Core\\McpAdapter', false ) ) {
+                return; // bootstrap() deals with each of these
+            }
+            if ( ! ssp_mcp_register_package_loader( __DIR__ . '/vendor' ) ) {
+                return;
+            }
+            self::$bundled = class_exists( '\\WP\\MCP\\Core\\McpAdapter' );
+            if ( ! self::$bundled ) {
+                throw new RuntimeException( 'vendor/wordpress/mcp-adapter/includes/Core/McpAdapter.php is missing or incomplete.' );
+            }
+        }
 
         /** Initialise the official adapter once WordPress has loaded every plugin. */
         public static function bootstrap() {
@@ -39,7 +102,7 @@ if ( ! class_exists( 'SSP_Official_MCP_Adapter' ) ) {
 
             // A standalone Adapter plugin loads before plugins_loaded. Avoid
             // triggering another package autoloader until that case is checked.
-            if ( class_exists( $adapter_class, false ) ) {
+            if ( ! self::$bundled && class_exists( $adapter_class, false ) ) {
                 $provider = array(
                     'provider'      => defined( 'WP_MCP_DIR' ) ? 'official-plugin' : 'external-composer',
                     'provider_name' => '',
@@ -60,25 +123,34 @@ if ( ! class_exists( 'SSP_Official_MCP_Adapter' ) ) {
                 return;
             }
 
-            $package_loader = __DIR__ . '/class-ssp-mcp-package-loader.php';
-            if ( ! is_readable( $package_loader ) ) {
-                self::$status['message'] = __( 'The bundled MCP Adapter dependencies are missing.', 'super-speedy-settings' );
-                return;
-            }
-
-            require_once $package_loader;
-            if ( ! function_exists( 'ssp_mcp_register_package_loader' )
-                || ! ssp_mcp_register_package_loader( __DIR__ . '/vendor' ) ) {
+            if ( ! self::$bundled ) { // load() found no vendor folder.
                 self::$status['message'] = __( 'The bundled MCP Adapter dependencies could not be registered.', 'super-speedy-settings' );
                 return;
             }
 
-            if ( ! class_exists( $adapter_class ) ) {
-                self::$status['message'] = __( 'The bundled MCP Adapter could not be loaded.', 'super-speedy-settings' );
-                return;
-            }
-
             self::start( $adapter_class, 'bundled' );
+            // The Adapter starts its server at priority 15 of every REST request, the block cart's included.
+            add_action( 'rest_api_init', array( __CLASS__, 'load_server' ), 14 );
+            // So that an administrator is told, but not on every screen: it is about 40 files.
+            $screen = $GLOBALS['pagenow'] ?? '';
+            // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- which screen is asked for, nothing is changed
+            if ( is_admin() && ( 'plugins.php' === $screen || ( 'admin.php' === $screen && 'superspeedy' === ( $_GET['page'] ?? '' ) ) ) ) {
+                add_action( 'admin_init', array( __CLASS__, 'load_server' ) );
+            }
+        }
+
+        /** Load every class the Adapter's server start uses, or keep the server from starting. */
+        public static function load_server() {
+            try {
+                foreach ( self::SERVER_CLASSES as $class ) {
+                    if ( ! class_exists( $class ) && ! interface_exists( $class, false ) && ! trait_exists( $class, false ) ) {
+                        throw new RuntimeException( str_replace( array( 'WP\\MCP\\', 'WP\\McpSchema\\', '\\' ), array( 'vendor/wordpress/mcp-adapter/includes/', 'vendor/wordpress/php-mcp-schema/src/', '/' ), $class ) . '.php is missing or incomplete.' );
+                    }
+                }
+            } catch ( Throwable $error ) {
+                remove_action( 'rest_api_init', array( \WP\MCP\Core\McpAdapter::instance(), 'init' ), 15 );
+                ssp_settings_report_load_error( __( 'the MCP connection', 'super-speedy-settings' ), $error );
+            }
         }
 
         /** Identify the plugin or package which loaded an existing Adapter class. */
