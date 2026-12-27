@@ -177,7 +177,11 @@ if ( ! class_exists( 'SSP_Onboarding', false ) ) {
 		/** Super Speedy plugins registered with the settings core (folder slugs). */
 		private static function registered_slugs() {
 			// This file is only loaded by the settings core, so its registry is the list.
-			return class_exists( 'SuperSpeedySettingsCore', false ) ? SuperSpeedySettingsCore::registered_plugin_slugs() : array();
+			if ( ! class_exists( 'SuperSpeedySettingsCore', false ) ) {
+				return array();
+			}
+			require_once __DIR__ . '/class-ssp-registered-plugins.php';
+			return SSP_Registered_Plugins::slugs();
 		}
 
 		public static function is_installed( $slug ) {
@@ -519,6 +523,7 @@ if ( ! class_exists( 'SSP_Onboarding', false ) ) {
 					}
 				} catch ( Throwable $error ) {
 					$map = array();
+					require_once __DIR__ . '/load-files.php';
 					ssp_settings_report_load_error( __( 'the feature icons', 'super-speedy-settings' ), $error );
 				}
 			}

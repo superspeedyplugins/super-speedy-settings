@@ -66,24 +66,11 @@ if ( ! class_exists( 'SSP_Official_MCP_Adapter' ) ) {
             'version'   => '',
             'message'   => '',
         );
-        private static $bundled = false;
 
-        /**
-         * Load the bundled Adapter's class, unless another copy is loaded already. Hooks nothing but the class loader.
-         * Throws when the file is missing or damaged.
-         */
+        /** For the core of 1.20.0, which PHP can go on running from its cache for a moment after an update. */
         public static function load() {
-            if ( ! function_exists( 'wp_register_ability' ) || version_compare( PHP_VERSION, '7.4', '<' )
-                || class_exists( '\\WP\\MCP\\Core\\McpAdapter', false ) ) {
-                return; // bootstrap() deals with each of these
-            }
-            if ( ! ssp_mcp_register_package_loader( __DIR__ . '/vendor' ) ) {
-                return;
-            }
-            self::$bundled = class_exists( '\\WP\\MCP\\Core\\McpAdapter' );
-            if ( ! self::$bundled ) {
-                throw new RuntimeException( 'vendor/wordpress/mcp-adapter/includes/Core/McpAdapter.php is missing or incomplete.' );
-            }
+            require_once __DIR__ . '/class-ssp-mcp-adapter-files.php';
+            SSP_MCP_Adapter_Files::load();
         }
 
         /** Initialise the official adapter once WordPress has loaded every plugin. */
@@ -99,10 +86,15 @@ if ( ! class_exists( 'SSP_Official_MCP_Adapter' ) ) {
             }
 
             $adapter_class = '\\WP\\MCP\\Core\\McpAdapter';
+            // The core has done this already, except a core of 1.19 or earlier.
+            require_once __DIR__ . '/class-ssp-mcp-package-loader.php';
+            require_once __DIR__ . '/class-ssp-mcp-adapter-files.php';
+            SSP_MCP_Adapter_Files::load();
+            $bundled = SSP_MCP_Adapter_Files::$bundled;
 
             // A standalone Adapter plugin loads before plugins_loaded. Avoid
             // triggering another package autoloader until that case is checked.
-            if ( ! self::$bundled && class_exists( $adapter_class, false ) ) {
+            if ( ! $bundled && class_exists( $adapter_class, false ) ) {
                 $provider = array(
                     'provider'      => defined( 'WP_MCP_DIR' ) ? 'official-plugin' : 'external-composer',
                     'provider_name' => '',
@@ -123,7 +115,7 @@ if ( ! class_exists( 'SSP_Official_MCP_Adapter' ) ) {
                 return;
             }
 
-            if ( ! self::$bundled ) { // load() found no vendor folder.
+            if ( ! $bundled ) { // SSP_MCP_Adapter_Files::load() found no vendor folder.
                 self::$status['message'] = __( 'The bundled MCP Adapter dependencies could not be registered.', 'super-speedy-settings' );
                 return;
             }
@@ -149,6 +141,7 @@ if ( ! class_exists( 'SSP_Official_MCP_Adapter' ) ) {
                 }
             } catch ( Throwable $error ) {
                 remove_action( 'rest_api_init', array( \WP\MCP\Core\McpAdapter::instance(), 'init' ), 15 );
+                require_once __DIR__ . '/load-files.php';
                 ssp_settings_report_load_error( __( 'the MCP connection', 'super-speedy-settings' ), $error );
             }
         }
