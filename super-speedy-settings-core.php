@@ -91,7 +91,7 @@ try {
 
 $GLOBALS['ssp_settings_core_bootstrapped'] = true;
 $GLOBALS['ssp_settings_selected_dir'] = __DIR__;
-$GLOBALS['ssp_settings_selected_version'] = '1.21.0';
+$GLOBALS['ssp_settings_selected_version'] = '1.21.1';
 
 // Use the official WordPress MCP Adapter. An already-loaded standalone plugin
 // or Composer copy wins; otherwise the selected settings core starts its bundle.
@@ -129,7 +129,7 @@ if (!class_exists('SuperSpeedySettingsCore')) {
         // &sv= (distinct from a plugin's own build, sent as v=). Lets auth see which
         // sites run stale settings code (e.g. still checking www, or missing a param).
         // Bump this whenever the settings code changes in a way worth tracking.
-        const SETTINGS_VERSION = '1.21.0';
+        const SETTINGS_VERSION = '1.21.1';
         // Package downloads carry the licence key in this header, never in the URL
         // (settings 1.14.3). A URL is written to access logs, proxy logs, the stored
         // update_plugins transient and the upgrader's "Downloading update from ..."
@@ -434,7 +434,11 @@ if (!class_exists('SuperSpeedySettingsCore')) {
                 $this->ensure_options_not_autoloaded();
             }
         }
+        /** Runs on every request, so it looks in the autoloaded options WordPress has already read before it asks the database. */
         public function ensure_options_not_autoloaded() {
+            if ( ! array_key_exists( 'superspeedy_options', wp_load_alloptions() ) ) {
+                return;
+            }
             if ( function_exists( 'wp_set_option_autoload_values' ) ) {
                 wp_set_option_autoload_values( array( 'superspeedy_options' => false ) );
                 return;
